@@ -246,8 +246,8 @@ def search_jobs_in_db(filters: dict) -> List[dict]:
             display_company = "Unknown"
 
         # Filter out test/junk data
-        title_lower = display_title.lower()
-        company_lower = display_company.lower()
+        title_lower = (display_title or "").lower()
+        company_lower = (display_company or "").lower()
         if len(title_lower) < 3 or title_lower in ["test", "se", "abc"] or len(company_lower) < 2 or company_lower in ["test", "a", "b"]:
             continue
  
