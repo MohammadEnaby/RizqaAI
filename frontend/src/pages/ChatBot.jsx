@@ -24,6 +24,7 @@ export default function ChatBot() {
     const [appliedJobs, setAppliedJobs] = useState([]); // Track applied jobs
     const [isAppliedModalOpen, setIsAppliedModalOpen] = useState(false);
     const [shareSuccess, setShareSuccess] = useState(false);
+    const [shownJobIds, setShownJobIds] = useState([]); // Track shown job IDs for "show more" pagination
     const messagesEndRef = useRef(null);
 
     const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:8000';
@@ -113,6 +114,7 @@ export default function ChatBot() {
     const createNewSession = () => {
         setCurrentSessionId(null);
         setMessages([initialMessage]);
+        setShownJobIds([]); // Reset pagination on new conversation
         setIsSidebarOpen(false);
     };
 
@@ -166,7 +168,8 @@ export default function ChatBot() {
             const payload = {
                 message: userText,
                 userId: currentUser.uid,
-                sessionId: currentSessionId
+                sessionId: currentSessionId,
+                shownJobIds: shownJobIds
             };
 
             // Call backend API here
@@ -193,6 +196,12 @@ export default function ChatBot() {
                 timestamp: new Date(),
                 jobs: data.jobs || []
             };
+
+            // Track newly shown job IDs for "show more" pagination
+            if (data.jobs && data.jobs.length > 0) {
+                const newIds = data.jobs.map(j => j.id).filter(Boolean);
+                setShownJobIds(prev => [...new Set([...prev, ...newIds])]);
+            }
 
             setMessages(prev => [...prev, botMessage]);
         } catch (error) {

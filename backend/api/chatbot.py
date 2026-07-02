@@ -41,6 +41,7 @@ class ChatMessage(BaseModel):
     message: str
     userId: Optional[str] = None
     sessionId: Optional[str] = None
+    shownJobIds: Optional[List[str]] = []  # IDs already shown to user (for pagination)
 
 class JobResult(BaseModel):
     id: Optional[str] = None
@@ -154,10 +155,11 @@ def format_contact_link(post_link, contact_info, phone, email):
         
     return "Not specified"
 
-def search_jobs_in_db(filters: dict) -> List[dict]:
+def search_jobs_in_db(filters: dict, exclude_ids: set = None) -> List[dict]:
     """
     Searches Firestore 'jobs' collection based on filters.
     Performs in-memory filtering on all recent/active jobs to avoid complex indexes.
+    exclude_ids: set of job IDs already shown to the user (for 'show more' pagination).
     """
     database = get_db()
     jobs_ref = database.collection("jobs")
@@ -342,6 +344,11 @@ def search_jobs_in_db(filters: dict) -> List[dict]:
 
     # Sort matches by score descending, then by timestamp descending
     found_jobs.sort(key=lambda x: (x["score"], x["timestamp"]), reverse=True)
+
+    # Exclude already-shown jobs (for "show more" pagination)
+    if exclude_ids:
+        found_jobs = [j for j in found_jobs if j["id"] not in exclude_ids]
+        all_processed_jobs = [j for j in all_processed_jobs if j["id"] not in exclude_ids]
 
     MIN_RESULTS = 5  # Always try to show at least this many jobs
     MAX_RESULTS = 8  # Never show more than this many
@@ -553,14 +560,22 @@ async def chat_query(request: ChatMessage):
             "do you have any", "what do you have", "עבודה", "משרה", "דרוש", "שיש לך",
             "وظيفة", "شغل", "أي عمل"
         ]
-        if any(phrase in msg_lower for phrase in job_seeking_phrases):
+        show_more_phrases = [
+            "show more", "more jobs", "more results", "give me more", "more please",
+            "next", "other jobs", "different jobs", "anything else", "what else",
+            "more options", "see more", "load more", "show others",
+            "עוד עבודות", "עוד", "הצג עוד", "المزيد", "أكثر", "وظائف أخرى"
+        ]
+        is_show_more = any(phrase in msg_lower for phrase in show_more_phrases)
+        if is_show_more or any(phrase in msg_lower for phrase in job_seeking_phrases):
             intent = "search"
         
         found_jobs = []
         is_fallback = False
+        exclude_ids = set(request.shownJobIds or [])
         if intent == "search":
-            found_jobs, is_fallback = search_jobs_in_db(analysis)
-            print(f"DEBUG: Found {len(found_jobs)} jobs (fallback={is_fallback}) for query '{request.message}'")
+            found_jobs, is_fallback = search_jobs_in_db(analysis, exclude_ids=exclude_ids)
+            print(f"DEBUG: Found {len(found_jobs)} jobs (fallback={is_fallback}, excluding {len(exclude_ids)} shown) for query '{request.message}'")
 
         # 2. Generate AI Response with Context
         model = genai.GenerativeModel('gemini-3.1-flash-lite')
@@ -572,7 +587,9 @@ async def chat_query(request: ChatMessage):
 
         jobs_context = ""
         if found_jobs:
-            if is_fallback and not is_general_browse:
+            if is_show_more:
+                jobs_context = f"User asked for MORE jobs (they already saw some). Here are {len(found_jobs)} NEW, different openings (not shown before):\n"
+            elif is_fallback and not is_general_browse:
                 jobs_context = "NO EXACT MATCHES FOUND for the specific request. Showing the most recent available jobs as alternatives:\n"
             elif is_general_browse:
                 jobs_context = f"User requested any available jobs. Here are {len(found_jobs)} recent openings:\n"
@@ -588,7 +605,10 @@ async def chat_query(request: ChatMessage):
                     f"  Details: {job.get('description', 'Not specified')}\n"
                 )
         elif intent == "search":
-             jobs_context = f"NO MATCHES FOUND. The user searched for: {analysis}. I checked the database but found nothing."
+            if is_show_more:
+                jobs_context = "NO MORE JOBS available that haven't been shown already. All jobs in the database have been displayed."
+            else:
+                jobs_context = f"NO MATCHES FOUND. The user searched for: {analysis}. I checked the database but found nothing."
 
         # System Prompt for natural, helpful responses
         user_lang = analysis.get("language", "en")
