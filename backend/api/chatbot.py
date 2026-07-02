@@ -350,24 +350,19 @@ def search_jobs_in_db(filters: dict, exclude_ids: set = None) -> List[dict]:
         found_jobs = [j for j in found_jobs if j["id"] not in exclude_ids]
         all_processed_jobs = [j for j in all_processed_jobs if j["id"] not in exclude_ids]
 
-    MIN_RESULTS = 5  # Always try to show at least this many jobs
+    MIN_RESULTS = 5  # Minimum results for the fallback case
     MAX_RESULTS = 8  # Never show more than this many
 
     # Determine if this is a true fallback (no scored match at all)
     is_fallback = bool(found_jobs) and all(job.get("score", 0) == 0 for job in found_jobs)
 
-    # If zero exact matches, use the most recent jobs from DB
+    # Only supplement with jobs from other locations if there are ZERO exact matches.
+    # If the user asked for Jerusalem and we have 2 Jerusalem jobs, show only those 2 —
+    # do NOT mix in random jobs from Tel Aviv or elsewhere.
     if not found_jobs and all_processed_jobs:
         all_processed_jobs.sort(key=lambda x: x["timestamp"], reverse=True)
         found_jobs = all_processed_jobs[:MIN_RESULTS]
         is_fallback = True
-
-    # If we have FEWER than MIN_RESULTS exact matches, supplement with recent jobs
-    if len(found_jobs) < MIN_RESULTS and all_processed_jobs:
-        existing_ids = {j["id"] for j in found_jobs}
-        all_processed_jobs.sort(key=lambda x: x["timestamp"], reverse=True)
-        supplements = [j for j in all_processed_jobs if j["id"] not in existing_ids]
-        found_jobs.extend(supplements[:MIN_RESULTS - len(found_jobs)])
 
     # Cap total results
     found_jobs = found_jobs[:MAX_RESULTS]
@@ -378,6 +373,7 @@ def search_jobs_in_db(filters: dict, exclude_ids: set = None) -> List[dict]:
         job.pop("score", None)
 
     return found_jobs, is_fallback  # Return jobs + fallback flag
+
 
 
 # --- Endpoints ---
