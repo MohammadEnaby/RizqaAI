@@ -343,17 +343,25 @@ def search_jobs_in_db(filters: dict) -> List[dict]:
     # Sort matches by score descending, then by timestamp descending
     found_jobs.sort(key=lambda x: (x["score"], x["timestamp"]), reverse=True)
             
-    # Fallback: if no matches were found, return the 5 most recent jobs from all processed jobs
+    # Determine if this is a true fallback (no keyword/location matched, so score==0 for all)
+    is_fallback = bool(found_jobs) and all(job.get("score", 0) == 0 for job in found_jobs)
+
+    # Fallback: if no matches at all, return 5 most recent
     if not found_jobs and all_processed_jobs:
         all_processed_jobs.sort(key=lambda x: x["timestamp"], reverse=True)
         found_jobs = all_processed_jobs[:5]
- 
+        is_fallback = True
+
+    # Limit general-browse results to 5 most recent to avoid overwhelming
+    if is_fallback and len(found_jobs) > 5:
+        found_jobs = found_jobs[:5]
+
     # Clean up fields that do not exist on Pydantic's JobResult model
     for job in found_jobs:
         job.pop("timestamp", None)
         job.pop("score", None)
 
-    return found_jobs  # Return all matching jobs
+    return found_jobs, is_fallback  # Return jobs + fallback flag
 
 # --- Endpoints ---
 
@@ -526,26 +534,40 @@ async def chat_query(request: ChatMessage):
         
         # Override: Force intent to "search" if user uses job seeking phrases
         msg_lower = request.message.lower()
-        job_seeking_phrases = ["need a job", "looking for a job", "find a job", "looking for work", "any job", "show me jobs", "jobs available", "available jobs", "search jobs", "dneed a job"]
+        job_seeking_phrases = [
+            "need a job", "looking for a job", "find a job", "looking for work",
+            "any job", "show me jobs", "jobs available", "available jobs", "search jobs",
+            "give me a job", "give me jobs", "give me any", "any work", "what jobs",
+            "i want work", "i want a job", "want a job", "want work",
+            "show me work", "find work", "get me a job", "do you have jobs",
+            "do you have any", "what do you have", "עבודה", "משרה", "דרוש", "שיש לך",
+            "وظيفة", "شغل", "أي عمل"
+        ]
         if any(phrase in msg_lower for phrase in job_seeking_phrases):
             intent = "search"
         
         found_jobs = []
+        is_fallback = False
         if intent == "search":
-            found_jobs = search_jobs_in_db(analysis)
-            print(f"DEBUG: Found {len(found_jobs)} jobs for query '{request.message}'")
+            found_jobs, is_fallback = search_jobs_in_db(analysis)
+            print(f"DEBUG: Found {len(found_jobs)} jobs (fallback={is_fallback}) for query '{request.message}'")
 
         # 2. Generate AI Response with Context
         model = genai.GenerativeModel('gemini-3.1-flash-lite')
         
+        # Determine context type
+        no_keywords = not analysis.get("keywords") or analysis.get("keywords") == []
+        no_location = not analysis.get("location")
+        is_general_browse = no_keywords and no_location  # User asked for any job with no filter
+
         jobs_context = ""
-        is_fallback = False
         if found_jobs:
-            is_fallback = all(job.get("score", 0) == 0 for job in found_jobs)
-            if is_fallback:
-                jobs_context = "NO EXACT MATCHES FOUND. However, here are the most recent job listings from the database:\n"
+            if is_fallback and not is_general_browse:
+                jobs_context = "NO EXACT MATCHES FOUND for the specific request. Showing the most recent available jobs as alternatives:\n"
+            elif is_general_browse:
+                jobs_context = f"User requested any available jobs. Here are {len(found_jobs)} recent openings:\n"
             else:
-                jobs_context = f"Found {len(found_jobs)} matches:\n"
+                jobs_context = f"Found {len(found_jobs)} matching jobs:\n"
             for job in found_jobs:
                 jobs_context += (
                     f"- Job: {job['title']}\n"
@@ -569,14 +591,15 @@ async def chat_query(request: ChatMessage):
             User Query: "{request.message}"
             Detected Language: "{user_lang}"
 
-            Task: Provide a friendly, helpful response in the SAME LANGUAGE as the user's query.
+            Task: Provide a friendly, clever response in the SAME LANGUAGE as the user's query.
             
             CRITICAL RULES:
-            - If jobs were found, list only their Titles and Companies in a clean, compact bulleted list (e.g. * **[Job Title]** at *[Company]*).
-            - DO NOT dump full requirements, contact phone numbers, or links in this text bubble (the interactive cards shown below already display these details).
-            - Guide the user to tap/click on the job cards below to view requirements, share, or ask AI questions.
-            - If you are showing recent openings as alternatives because there was no exact match for a keyword they typed, explain this naturally. But if they just asked for "work in [Location]" generally, do not apologize for a lack of job title match.
-            - If NO jobs were found, apologize and suggest trying different locations or keywords.
+            - If the user asked for ANY job (no specific title or location), confidently present the available openings — do NOT say "no exact match found". Say something like "Here are some of the latest openings I have for you!"
+            - If jobs were found for a SPECIFIC request (keyword/location), list their Titles and Companies in a clean compact bulleted list.
+            - DO NOT dump full requirements, phone numbers, or links in this bubble — the cards below already show these.
+            - Always end by guiding the user to tap a card for details, share, or ask AI about any listing.
+            - If NO EXACT MATCH was found for a specific request but alternatives are shown, say so naturally and still present the alternatives positively.
+            - If NO jobs at all were found, apologize and suggest trying different keywords.
             - YOU MUST RESPOND IN THE DETECTED LANGUAGE ({user_lang}). If 'ar', respond in Arabic. If 'he', respond in Hebrew. If 'en', respond in English.
             """
         else:
