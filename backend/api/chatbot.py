@@ -268,10 +268,29 @@ def search_jobs_in_db(filters: dict) -> List[dict]:
         else:
             doc_timestamp = datetime.min.replace(tzinfo=timezone.utc)
 
-        # Get job description/text details
-        job_details = data.get("post_text") or data.get("requirements") or data.get("description") or "Not specified"
-        if data.get("advantages"):
-            job_details += f"\nAdvantages: {data.get('advantages')}"
+        # Get job description/text details (with support for dictionary translations)
+        raw_details = data.get("post_text") or data.get("requirements") or data.get("description") or "Not specified"
+        if isinstance(raw_details, dict):
+            job_details = raw_details.get(user_lang) or raw_details.get("en") or list(raw_details.values())[0] if raw_details else "Not specified"
+        else:
+            job_details = str(raw_details)
+
+        # Advantages
+        advantages_data = data.get("advantages")
+        if advantages_data:
+            if isinstance(advantages_data, dict):
+                advantages = advantages_data.get(user_lang) or advantages_data.get("en") or list(advantages_data.values())[0] if advantages_data else ""
+            else:
+                advantages = str(advantages_data)
+            if advantages:
+                job_details += f"\nAdvantages: {advantages}"
+
+        # Salary (with support for dictionary translations)
+        salary_data = data.get("wage_per_hour") or data.get("salary") or "Not specified"
+        if isinstance(salary_data, dict):
+            display_salary = salary_data.get(user_lang) or salary_data.get("en") or list(salary_data.values())[0] if salary_data else "Not specified"
+        else:
+            display_salary = str(salary_data)
 
         job_entry = {
             "score": match_score,
@@ -280,7 +299,7 @@ def search_jobs_in_db(filters: dict) -> List[dict]:
             "title": display_title,
             "company": display_company, 
             "location": display_location,
-            "salary": data.get("wage_per_hour") or data.get("salary") or "Not specified",
+            "salary": display_salary,
             "link": contact_link,
             "description": job_details
         }
