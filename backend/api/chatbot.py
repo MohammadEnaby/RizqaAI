@@ -7,7 +7,7 @@ import os
 import re  # Added for robust JSON extraction
 import json # Added for robust JSON extraction
 from typing import Optional, List, Dict, Any
-from datetime import datetime
+from datetime import datetime, timezone
 import firebase_admin
 from firebase_admin import firestore
 
@@ -49,6 +49,7 @@ class JobResult(BaseModel):
     location: Optional[str] = "Not specified"
     salary: Optional[str] = None
     link: Optional[str] = None
+    description: Optional[str] = "Not specified"
 
 class ChatResponse(BaseModel):
     response: str
@@ -128,18 +129,45 @@ def extract_search_filters(user_query: str) -> dict:
         # print(f"Raw Gemini Output: {response.text if 'response' in locals() else 'No response'}") 
         return {"intent": "general"}
 
+def format_contact_link(post_link, contact_info, phone, email):
+    # If we have a web link, use it
+    for link in [post_link, contact_info]:
+        if link and isinstance(link, str) and (link.startswith("http://") or link.startswith("https://")):
+            return link
+            
+    # Check phone field
+    if phone and isinstance(phone, str):
+        clean_phone = "".join(c for c in phone if c.isdigit() or c == "+")
+        if clean_phone:
+            return f"tel:{clean_phone}"
+            
+    # Check contact_info for phone number
+    if contact_info and isinstance(contact_info, str):
+        phone_match = re.search(r'\+?[0-9][0-9\-\s]{5,}[0-9]', contact_info)
+        if phone_match:
+            clean_phone = "".join(c for c in phone_match.group(0) if c.isdigit() or c == "+")
+            return f"tel:{clean_phone}"
+            
+    # Fallback to email
+    if email and isinstance(email, str):
+        return f"mailto:{email}"
+        
+    return "Not specified"
+
 def search_jobs_in_db(filters: dict) -> List[dict]:
     """
     Searches Firestore 'jobs' collection based on filters.
-    Performs in-memory filtering on recent jobs to avoid complex indexes.
+    Performs in-memory filtering on all recent/active jobs to avoid complex indexes.
     """
     database = get_db()
     jobs_ref = database.collection("jobs")
     
-    # optimize: fetch last 500 jobs (increased from 100 to catch more results)
-    docs = jobs_ref.order_by("post_time", direction=firestore.Query.DESCENDING).limit(500).stream()
+    # Fetch all jobs to perform in-memory filtering across all sources (scraped & user-submitted)
+    docs = jobs_ref.stream()
     
+    all_processed_jobs = []
     found_jobs = []
+    
     # Keywords is now a list
     keyword_list = filters.get("keywords", [])
     if isinstance(keyword_list, str): keyword_list = [keyword_list]
@@ -163,8 +191,11 @@ def search_jobs_in_db(filters: dict) -> List[dict]:
     
     for doc in docs:
         data = doc.to_dict()
-        job_title_data = data.get("job_title")
-        if not job_title_data: continue
+        
+        # Support both 'job_title' (scraped) and 'title' (user submission)
+        job_title_data = data.get("job_title") or data.get("title")
+        if not job_title_data:
+            continue
         
         if isinstance(job_title_data, dict):
             titles_to_check = [str(v).lower() for v in job_title_data.values() if v]
@@ -173,7 +204,8 @@ def search_jobs_in_db(filters: dict) -> List[dict]:
             titles_to_check = [str(job_title_data).lower()]
             display_title = str(job_title_data)
             
-        if not display_title: continue
+        if not display_title:
+            continue
         
         # Smart match logic
         match_score = 0
@@ -185,6 +217,7 @@ def search_jobs_in_db(filters: dict) -> List[dict]:
                     match_score += 2
                     break # Matched one keyword, good enough for keyword score
         
+        # Support string/dictionary location fields
         location_data = data.get("location")
         if isinstance(location_data, dict):
             locations_to_check = [str(v).lower() for v in location_data.values() if v]
@@ -195,7 +228,7 @@ def search_jobs_in_db(filters: dict) -> List[dict]:
         else:
             locations_to_check = []
             display_location = "Not specified"
-
+ 
         if location_list:
             # Flexible location match - check against all locations in the list
             for loc in location_list:
@@ -203,40 +236,8 @@ def search_jobs_in_db(filters: dict) -> List[dict]:
                     match_score += 1
                     break  # One match is enough
             
-        # Decision Logic:
-        # 1. If we have keywords, we ideally want a keyword match.
-        #    BUT if we have a location match and no keyword match, should we show it?
-        #    User: "Selling in Jerusalem". 
-        #    If no sales jobs in JLM, showing "Waiter in JLM" is better than nothing? 
-        #    Let's stick to: Must match Keyword OR Location.
-        
-        # Decision Logic:
-        # Match Score Logic:
-        # - Keyword Match: +2
-        # - Location Match: +1
-        
-        # 1. User provided Keywords AND Location
-        if keyword_list and location_list:
-             # If neither matched, skip.
-             if match_score == 0: continue
-             # If at least one matched (score >= 1), we keep it. 
-             # (Allows "Waiter in Holon" to show "Waiter in Jerusalem" [score 2] or "Job in Holon" [score 1])
-
-        # 2. User provided ONLY Keywords (e.g. "Selling")
-        elif keyword_list and not location_list:
-             if match_score == 0: continue
-
-        # 3. User provided ONLY Location (e.g. "Holon")
-        elif location_list and not keyword_list:
-             # Critical Fix: match_score must be > 0 (which means location matched, since k-list matches gave 0)
-             if match_score == 0: continue
-
-        # 4. User provided NOTHING (e.g. "I want a job")
-        else:
-             pass # Return all (recent)
-
-
-        company_data = data.get("company")
+        # Support both 'company' (scraped) and 'companyName' (user submission)
+        company_data = data.get("company") or data.get("companyName")
         if isinstance(company_data, dict):
             display_company = company_data.get(user_lang) or company_data.get("en") or list(company_data.values())[0] if company_data else "Unknown"
         elif company_data:
@@ -244,60 +245,107 @@ def search_jobs_in_db(filters: dict) -> List[dict]:
         else:
             display_company = "Unknown"
 
-        # Map to JobResult structure
-        found_jobs.append({
+        # Filter out test/junk data
+        title_lower = (display_title or "").lower()
+        company_lower = (display_company or "").lower()
+        if len(title_lower) < 3 or title_lower in ["test", "se", "abc"] or len(company_lower) < 2 or company_lower in ["test", "a", "b"]:
+            continue
+ 
+        # Support contact info/links for user submission (phone / email)
+        contact_link = format_contact_link(
+            data.get("post_link"),
+            data.get("contact_info"),
+            data.get("phone"),
+            data.get("email")
+        )
+
+        # Get timestamp for in-memory sorting
+        ts = data.get("post_time") or data.get("createdAt") or data.get("scraped_at")
+        if isinstance(ts, datetime):
+            # Ensure timezone-aware UTC
+            doc_timestamp = ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
+        elif isinstance(ts, str):
+            try:
+                doc_timestamp = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+                if not doc_timestamp.tzinfo:
+                    doc_timestamp = doc_timestamp.replace(tzinfo=timezone.utc)
+            except ValueError:
+                doc_timestamp = datetime.min.replace(tzinfo=timezone.utc)
+        else:
+            doc_timestamp = datetime.min.replace(tzinfo=timezone.utc)
+
+        # Get job description/text details (with support for dictionary translations)
+        raw_details = data.get("post_text") or data.get("requirements") or data.get("description") or "Not specified"
+        if isinstance(raw_details, dict):
+            job_details = raw_details.get(user_lang) or raw_details.get("en") or list(raw_details.values())[0] if raw_details else "Not specified"
+        else:
+            job_details = str(raw_details)
+
+        # Filter out test/junk details
+        details_clean = job_details.strip()
+        if len(details_clean) <= 1 or details_clean in ["1", "a", "test"]:
+            continue
+
+        # Advantages
+        advantages_data = data.get("advantages")
+        if advantages_data:
+            if isinstance(advantages_data, dict):
+                advantages = advantages_data.get(user_lang) or advantages_data.get("en") or list(advantages_data.values())[0] if advantages_data else ""
+            else:
+                advantages = str(advantages_data)
+            if advantages:
+                job_details += f"\nAdvantages: {advantages}"
+
+        # Salary (with support for dictionary translations)
+        salary_data = data.get("wage_per_hour") or data.get("salary") or "Not specified"
+        if isinstance(salary_data, dict):
+            display_salary = salary_data.get(user_lang) or salary_data.get("en") or list(salary_data.values())[0] if salary_data else "Not specified"
+        else:
+            display_salary = str(salary_data)
+
+        job_entry = {
             "score": match_score,
+            "timestamp": doc_timestamp,
             "id": doc.id,
             "title": display_title,
             "company": display_company, 
             "location": display_location,
-            "salary": data.get("wage_per_hour", "Not specified"),
-            "link": data.get("post_link") or data.get("contact_info")
-        })
-            
-    # Sort by score descending
-    found_jobs.sort(key=lambda x: x["score"], reverse=True)
-            
-    # Fallback: if no matches were found, return the 5 most recent jobs
-    if not found_jobs:
-        fallback_docs = jobs_ref.order_by("post_time", direction=firestore.Query.DESCENDING).limit(5).stream()
-        for doc in fallback_docs:
-            data = doc.to_dict()
-            job_title_data = data.get("job_title")
-            if not job_title_data: continue
-            
-            if isinstance(job_title_data, dict):
-                display_title = job_title_data.get(user_lang) or job_title_data.get("en") or list(job_title_data.values())[0] if job_title_data else ""
-            else:
-                display_title = str(job_title_data)
-                
-            if not display_title: continue
-            
-            company_data = data.get("company")
-            if isinstance(company_data, dict):
-                display_company = company_data.get(user_lang) or company_data.get("en") or list(company_data.values())[0] if company_data else "Unknown"
-            elif company_data:
-                display_company = str(company_data)
-            else:
-                display_company = "Unknown"
-                
-            location_data = data.get("location")
-            if isinstance(location_data, dict):
-                display_location = location_data.get(user_lang) or location_data.get("en") or list(location_data.values())[0] if location_data else "Not specified"
-            elif location_data:
-                display_location = str(location_data)
-            else:
-                display_location = "Not specified"
+            "salary": display_salary,
+            "link": contact_link,
+            "description": job_details
+        }
+        
+        all_processed_jobs.append(job_entry)
 
-            found_jobs.append({
-                "score": 0,
-                "id": doc.id,
-                "title": display_title,
-                "company": display_company, 
-                "location": display_location,
-                "salary": data.get("wage_per_hour", "Not specified"),
-                "link": data.get("post_link") or data.get("contact_info")
-            })
+        # Decision Logic:
+        # 1. User provided Keywords AND Location
+        if keyword_list and location_list:
+             if match_score > 0:
+                 found_jobs.append(job_entry)
+        # 2. User provided ONLY Keywords (e.g. "Selling")
+        elif keyword_list and not location_list:
+             if match_score > 0:
+                 found_jobs.append(job_entry)
+        # 3. User provided ONLY Location (e.g. "Holon")
+        elif location_list and not keyword_list:
+             if match_score > 0:
+                 found_jobs.append(job_entry)
+        # 4. User provided NOTHING (e.g. "I want a job")
+        else:
+             found_jobs.append(job_entry)
+
+    # Sort matches by score descending, then by timestamp descending
+    found_jobs.sort(key=lambda x: (x["score"], x["timestamp"]), reverse=True)
+            
+    # Fallback: if no matches were found, return the 5 most recent jobs from all processed jobs
+    if not found_jobs and all_processed_jobs:
+        all_processed_jobs.sort(key=lambda x: x["timestamp"], reverse=True)
+        found_jobs = all_processed_jobs[:5]
+ 
+    # Clean up fields that do not exist on Pydantic's JobResult model
+    for job in found_jobs:
+        job.pop("timestamp", None)
+        job.pop("score", None)
 
     return found_jobs  # Return all matching jobs
 
@@ -493,32 +541,54 @@ async def chat_query(request: ChatMessage):
             else:
                 jobs_context = f"Found {len(found_jobs)} matches:\n"
             for job in found_jobs:
-                jobs_context += f"- Job: {job['title']}\n  Location: {job['location']}\n  Pay: {job['salary']}\n  Link: {job['link']}\n"
+                jobs_context += (
+                    f"- Job: {job['title']}\n"
+                    f"  Company: {job['company']}\n"
+                    f"  Location: {job['location']}\n"
+                    f"  Pay: {job['salary']}\n"
+                    f"  Link: {job['link']}\n"
+                    f"  Details: {job.get('description', 'Not specified')}\n"
+                )
         elif intent == "search":
              jobs_context = f"NO MATCHES FOUND. The user searched for: {analysis}. I checked the database but found nothing."
 
         # System Prompt for natural, helpful responses
         user_lang = analysis.get("language", "en")
         
-        system_prompt = f"""
-        Result of database search:
-        {jobs_context}
+        if intent == "search":
+            system_prompt = f"""
+            Result of database search:
+            {jobs_context}
 
-        User Query: "{request.message}"
-        Detected Language: "{user_lang}"
+            User Query: "{request.message}"
+            Detected Language: "{user_lang}"
 
-        Task: Provide a brief, conversational response in the SAME LANGUAGE as the user's query.
-        
-        CRITICAL RULES:
-        - DO NOT create markdown tables or lists of jobs
-        - DO NOT repeat job details (the UI will show job cards automatically)
-        - If jobs were found, say something like "I found X jobs for you!" or "Here are the available positions"
-        - If NO EXACT MATCHES were found but recent jobs are shown, explain that you couldn't find exact matches but present these recent openings as alternatives
-        - If this is a GREETING, respond warmly and ask how you can help
-        - If NO jobs were found, apologize briefly and suggest trying different keywords or locations
-        - Keep your response SHORT (1-2 sentences maximum)
-        - YOU MUST RESPOND IN THE DETECTED LANGUAGE ({user_lang}). If 'ar', respond in Arabic. If 'he', respond in Hebrew. If 'en', respond in English.
-        """
+            Task: Provide a friendly, helpful response in the SAME LANGUAGE as the user's query.
+            
+            CRITICAL RULES:
+            - If jobs were found, list only their Titles and Companies in a clean, compact bulleted list (e.g. * **[Job Title]** at *[Company]*).
+            - DO NOT dump full requirements, contact phone numbers, or links in this text bubble (the interactive cards shown below already display these details).
+            - Guide the user to tap/click on the job cards below to view requirements, share, or ask AI questions.
+            - If you are showing recent openings as alternatives because there was no exact match for a keyword they typed, explain this naturally. But if they just asked for "work in [Location]" generally, do not apologize for a lack of job title match.
+            - If NO jobs were found, apologize and suggest trying different locations or keywords.
+            - YOU MUST RESPOND IN THE DETECTED LANGUAGE ({user_lang}). If 'ar', respond in Arabic. If 'he', respond in Hebrew. If 'en', respond in English.
+            """
+        else:
+            system_prompt = f"""
+            Result of database search:
+            {jobs_context}
+
+            User Query: "{request.message}"
+            Detected Language: "{user_lang}"
+
+            Task: Provide a detailed, helpful response in the SAME LANGUAGE as the user's query.
+            
+            CRITICAL RULES:
+            - Answer the user's question about the job, its requirements, salary, and company.
+            - Offer specific, actionable tips on how they should prepare (e.g., resume tips, language requirements, interview preparation).
+            - Keep the tone highly professional and supportive.
+            - YOU MUST RESPOND IN THE DETECTED LANGUAGE ({user_lang}). If 'ar', respond in Arabic. If 'he', respond in Hebrew. If 'en', respond in English.
+            """
         
         response = model.generate_content(system_prompt)
         response_text = response.text
