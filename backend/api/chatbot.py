@@ -275,11 +275,17 @@ def search_jobs_in_db(filters: dict) -> List[dict]:
             doc_timestamp = datetime.min.replace(tzinfo=timezone.utc)
 
         # Get job description/text details (with support for dictionary translations)
-        raw_details = data.get("post_text") or data.get("requirements") or data.get("description") or "Not specified"
-        if isinstance(raw_details, dict):
-            job_details = raw_details.get(user_lang) or raw_details.get("en") or list(raw_details.values())[0] if raw_details else "Not specified"
+        raw_details = data.get("post_text") or data.get("requirements") or data.get("description")
+        if raw_details is None:
+            job_details = "Not specified"
+        elif isinstance(raw_details, dict):
+            job_details = raw_details.get(user_lang) or raw_details.get("en") or next((v for v in raw_details.values() if v), None) or "Not specified"
         else:
             job_details = str(raw_details)
+
+        # Ensure job_details is always a string
+        if not job_details:
+            job_details = "Not specified"
 
         # Filter out test/junk details
         details_clean = job_details.strip()
