@@ -23,6 +23,7 @@ export default function ChatBot() {
     const [selectedJob, setSelectedJob] = useState(null);
     const [appliedJobs, setAppliedJobs] = useState([]); // Track applied jobs
     const [isAppliedModalOpen, setIsAppliedModalOpen] = useState(false);
+    const [shareSuccess, setShareSuccess] = useState(false);
     const messagesEndRef = useRef(null);
 
     const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:8000';
@@ -247,6 +248,42 @@ export default function ChatBot() {
         if (job.link) {
             window.open(job.link, '_blank', 'noopener,noreferrer');
         }
+    };
+
+    const handleShare = async (e, job) => {
+        e.stopPropagation();
+        const shareText = `Check out this job opportunity: ${job.title} at ${job.company} (${job.location}).`;
+        const shareUrl = job.link || window.location.href;
+
+        if (navigator.share) {
+            try {
+                await navigator.share({
+                    title: job.title,
+                    text: shareText,
+                    url: shareUrl,
+                });
+                setShareSuccess(true);
+                setTimeout(() => setShareSuccess(false), 2000);
+            } catch (error) {
+                if (error.name !== 'AbortError') {
+                    console.error('Error sharing:', error);
+                }
+            }
+        } else {
+            try {
+                await navigator.clipboard.writeText(`${shareText}\nApply here: ${shareUrl}`);
+                setShareSuccess(true);
+                setTimeout(() => setShareSuccess(false), 2000);
+            } catch (err) {
+                console.error('Failed to copy text: ', err);
+            }
+        }
+    };
+
+    const handleAskAI = (job) => {
+        setSelectedJob(null);
+        const prompt = `I am interested in the '${job.title}' position at '${job.company}' located in '${job.location}'. Can you tell me more about this role and how I should prepare?`;
+        handleSend(prompt);
     };
 
     return (
@@ -625,15 +662,26 @@ export default function ChatBot() {
                         {/* Modal Footer */}
                         <div className="p-6 border-t border-white/40 dark:border-gray-700/50 bg-gray-50/50 dark:bg-gray-800/50 backdrop-blur-md shrink-0 flex flex-col gap-3">
                             <div className="flex gap-2">
-                                <button className="flex-1 flex flex-col items-center justify-center gap-1 py-2 bg-white/60 dark:bg-gray-700/60 hover:bg-white dark:hover:bg-gray-700 rounded-lg text-gray-600 dark:text-gray-300 transition-all border border-gray-200 dark:border-gray-600 shadow-sm">
-                                    <FiBookmark size={16} />
-                                    <span className="text-[10px] font-bold">Save</span>
+                                <button
+                                    onClick={(e) => handleShare(e, selectedJob)}
+                                    className="flex-1 flex flex-col items-center justify-center gap-1 py-2 bg-white/60 dark:bg-gray-700/60 hover:bg-white dark:hover:bg-gray-700 rounded-lg text-gray-600 dark:text-gray-300 transition-all border border-gray-200 dark:border-gray-600 shadow-sm"
+                                >
+                                    {shareSuccess ? (
+                                        <>
+                                            <FiCheck size={16} className="text-green-500 animate-bounce" />
+                                            <span className="text-[10px] font-bold text-green-600 dark:text-green-400">Copied!</span>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <FiShare2 size={16} />
+                                            <span className="text-[10px] font-bold">Share</span>
+                                        </>
+                                    )}
                                 </button>
-                                <button className="flex-1 flex flex-col items-center justify-center gap-1 py-2 bg-white/60 dark:bg-gray-700/60 hover:bg-white dark:hover:bg-gray-700 rounded-lg text-gray-600 dark:text-gray-300 transition-all border border-gray-200 dark:border-gray-600 shadow-sm">
-                                    <FiShare2 size={16} />
-                                    <span className="text-[10px] font-bold">Share</span>
-                                </button>
-                                <button className="flex-[2] flex flex-col items-center justify-center gap-1 py-2 bg-teal-50/80 dark:bg-teal-900/30 hover:bg-teal-100 dark:hover:bg-teal-900/50 rounded-lg text-teal-700 dark:text-teal-400 transition-all border border-teal-200 dark:border-teal-800 shadow-sm">
+                                <button
+                                    onClick={() => handleAskAI(selectedJob)}
+                                    className="flex-[2] flex flex-col items-center justify-center gap-1 py-2 bg-teal-50/80 dark:bg-teal-900/30 hover:bg-teal-100 dark:hover:bg-teal-900/50 rounded-lg text-teal-700 dark:text-teal-400 transition-all border border-teal-200 dark:border-teal-800 shadow-sm"
+                                >
                                     <FiHelpCircle size={16} />
                                     <span className="text-[10px] font-bold">Ask AI About This</span>
                                 </button>
