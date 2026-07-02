@@ -244,6 +244,12 @@ def search_jobs_in_db(filters: dict) -> List[dict]:
             display_company = str(company_data)
         else:
             display_company = "Unknown"
+
+        # Filter out test/junk data
+        title_lower = display_title.lower()
+        company_lower = display_company.lower()
+        if len(title_lower) < 3 or title_lower in ["test", "se", "abc"] or len(company_lower) < 2 or company_lower in ["test", "a", "b"]:
+            continue
  
         # Support contact info/links for user submission (phone / email)
         contact_link = format_contact_link(
@@ -274,6 +280,11 @@ def search_jobs_in_db(filters: dict) -> List[dict]:
             job_details = raw_details.get(user_lang) or raw_details.get("en") or list(raw_details.values())[0] if raw_details else "Not specified"
         else:
             job_details = str(raw_details)
+
+        # Filter out test/junk details
+        details_clean = job_details.strip()
+        if len(details_clean) <= 1 or details_clean in ["1", "a", "test"]:
+            continue
 
         # Advantages
         advantages_data = data.get("advantages")
@@ -544,23 +555,40 @@ async def chat_query(request: ChatMessage):
         # System Prompt for natural, helpful responses
         user_lang = analysis.get("language", "en")
         
-        system_prompt = f"""
-        Result of database search:
-        {jobs_context}
+        if intent == "search":
+            system_prompt = f"""
+            Result of database search:
+            {jobs_context}
 
-        User Query: "{request.message}"
-        Detected Language: "{user_lang}"
+            User Query: "{request.message}"
+            Detected Language: "{user_lang}"
 
-        Task: Provide a helpful response in the SAME LANGUAGE as the user's query.
-        
-        CRITICAL RULES:
-        - If jobs were found in the database, you MUST list them and describe their details (such as requirements, salary, company/contact details) clearly to the user.
-        - Format the jobs in a clear, readable list or markdown format.
-        - If NO EXACT MATCHES were found but recent jobs are shown, explain that you couldn't find exact matches but present these recent openings as alternatives.
-        - If this is a GREETING, respond warmly and ask how you can help.
-        - If NO jobs were found, apologize briefly and suggest trying different keywords or locations.
-        - YOU MUST RESPOND IN THE DETECTED LANGUAGE ({user_lang}). If 'ar', respond in Arabic. If 'he', respond in Hebrew. If 'en', respond in English.
-        """
+            Task: Provide a friendly, helpful response in the SAME LANGUAGE as the user's query.
+            
+            CRITICAL RULES:
+            - If jobs were found, list only their Titles and Companies in a clean, compact bulleted list (e.g. * **[Job Title]** at *[Company]*).
+            - DO NOT dump full requirements, contact phone numbers, or links in this text bubble (the interactive cards shown below already display these details).
+            - Guide the user to tap/click on the job cards below to view requirements, share, or ask AI questions.
+            - If you are showing recent openings as alternatives because there was no exact match for a keyword they typed, explain this naturally. But if they just asked for "work in [Location]" generally, do not apologize for a lack of job title match.
+            - If NO jobs were found, apologize and suggest trying different locations or keywords.
+            - YOU MUST RESPOND IN THE DETECTED LANGUAGE ({user_lang}). If 'ar', respond in Arabic. If 'he', respond in Hebrew. If 'en', respond in English.
+            """
+        else:
+            system_prompt = f"""
+            Result of database search:
+            {jobs_context}
+
+            User Query: "{request.message}"
+            Detected Language: "{user_lang}"
+
+            Task: Provide a detailed, helpful response in the SAME LANGUAGE as the user's query.
+            
+            CRITICAL RULES:
+            - Answer the user's question about the job, its requirements, salary, and company.
+            - Offer specific, actionable tips on how they should prepare (e.g., resume tips, language requirements, interview preparation).
+            - Keep the tone highly professional and supportive.
+            - YOU MUST RESPOND IN THE DETECTED LANGUAGE ({user_lang}). If 'ar', respond in Arabic. If 'he', respond in Hebrew. If 'en', respond in English.
+            """
         
         response = model.generate_content(system_prompt)
         response_text = response.text
