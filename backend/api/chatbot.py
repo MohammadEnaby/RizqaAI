@@ -342,19 +342,28 @@ def search_jobs_in_db(filters: dict) -> List[dict]:
 
     # Sort matches by score descending, then by timestamp descending
     found_jobs.sort(key=lambda x: (x["score"], x["timestamp"]), reverse=True)
-            
-    # Determine if this is a true fallback (no keyword/location matched, so score==0 for all)
+
+    MIN_RESULTS = 5  # Always try to show at least this many jobs
+    MAX_RESULTS = 8  # Never show more than this many
+
+    # Determine if this is a true fallback (no scored match at all)
     is_fallback = bool(found_jobs) and all(job.get("score", 0) == 0 for job in found_jobs)
 
-    # Fallback: if no matches at all, return 5 most recent
+    # If zero exact matches, use the most recent jobs from DB
     if not found_jobs and all_processed_jobs:
         all_processed_jobs.sort(key=lambda x: x["timestamp"], reverse=True)
-        found_jobs = all_processed_jobs[:5]
+        found_jobs = all_processed_jobs[:MIN_RESULTS]
         is_fallback = True
 
-    # Limit general-browse results to 5 most recent to avoid overwhelming
-    if is_fallback and len(found_jobs) > 5:
-        found_jobs = found_jobs[:5]
+    # If we have FEWER than MIN_RESULTS exact matches, supplement with recent jobs
+    if len(found_jobs) < MIN_RESULTS and all_processed_jobs:
+        existing_ids = {j["id"] for j in found_jobs}
+        all_processed_jobs.sort(key=lambda x: x["timestamp"], reverse=True)
+        supplements = [j for j in all_processed_jobs if j["id"] not in existing_ids]
+        found_jobs.extend(supplements[:MIN_RESULTS - len(found_jobs)])
+
+    # Cap total results
+    found_jobs = found_jobs[:MAX_RESULTS]
 
     # Clean up fields that do not exist on Pydantic's JobResult model
     for job in found_jobs:
@@ -362,6 +371,7 @@ def search_jobs_in_db(filters: dict) -> List[dict]:
         job.pop("score", None)
 
     return found_jobs, is_fallback  # Return jobs + fallback flag
+
 
 # --- Endpoints ---
 
