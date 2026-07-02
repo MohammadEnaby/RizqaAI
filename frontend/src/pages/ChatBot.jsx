@@ -282,7 +282,15 @@ export default function ChatBot() {
 
     const handleAskAI = (job) => {
         setSelectedJob(null);
-        const prompt = `I am interested in the '${job.title}' position at '${job.company}' located in '${job.location}'. Can you tell me more about this role and how I should prepare?`;
+        const prompt = `I am interested in the following job:
+- Title: ${job.title}
+- Company: ${job.company || 'Unknown'}
+- Location: ${job.location || 'Not specified'}
+- Salary: ${job.salary || 'Not specified'}
+- Requirements/Details: ${job.description || 'Not specified'}
+- Link: ${job.link || 'Not specified'}
+
+Can you tell me more about what this job requires and how I should prepare for it?`;
         handleSend(prompt);
     };
 
@@ -654,6 +662,13 @@ export default function ChatBot() {
                                             <div className="text-xs text-green-600 dark:text-green-500 uppercase font-bold mb-1">Salary Range</div>
                                             <div className="text-base font-bold text-green-700 dark:text-green-400">{selectedJob.salary}</div>
                                         </div>
+                                    </div>
+                                )}
+
+                                {selectedJob.description && selectedJob.description !== 'Not specified' && (
+                                    <div className="flex flex-col gap-2 p-5 bg-white/60 dark:bg-gray-800/60 backdrop-blur-sm rounded-xl border border-white/50 dark:border-gray-700 shadow-sm hover:shadow-md transition-shadow">
+                                        <div className="text-xs text-gray-500 dark:text-gray-400 uppercase font-bold tracking-wider">Job Details & Requirements</div>
+                                        <div className="text-sm text-gray-800 dark:text-gray-200 whitespace-pre-wrap leading-relaxed">{selectedJob.description}</div>
                                     </div>
                                 )}
                             </div>

@@ -49,6 +49,7 @@ class JobResult(BaseModel):
     location: Optional[str] = "Not specified"
     salary: Optional[str] = None
     link: Optional[str] = None
+    description: Optional[str] = "Not specified"
 
 class ChatResponse(BaseModel):
     response: str
@@ -267,6 +268,11 @@ def search_jobs_in_db(filters: dict) -> List[dict]:
         else:
             doc_timestamp = datetime.min.replace(tzinfo=timezone.utc)
 
+        # Get job description/text details
+        job_details = data.get("post_text") or data.get("requirements") or data.get("description") or "Not specified"
+        if data.get("advantages"):
+            job_details += f"\nAdvantages: {data.get('advantages')}"
+
         job_entry = {
             "score": match_score,
             "timestamp": doc_timestamp,
@@ -275,7 +281,8 @@ def search_jobs_in_db(filters: dict) -> List[dict]:
             "company": display_company, 
             "location": display_location,
             "salary": data.get("wage_per_hour") or data.get("salary") or "Not specified",
-            "link": contact_link
+            "link": contact_link,
+            "description": job_details
         }
         
         all_processed_jobs.append(job_entry)
@@ -504,7 +511,14 @@ async def chat_query(request: ChatMessage):
             else:
                 jobs_context = f"Found {len(found_jobs)} matches:\n"
             for job in found_jobs:
-                jobs_context += f"- Job: {job['title']}\n  Location: {job['location']}\n  Pay: {job['salary']}\n  Link: {job['link']}\n"
+                jobs_context += (
+                    f"- Job: {job['title']}\n"
+                    f"  Company: {job['company']}\n"
+                    f"  Location: {job['location']}\n"
+                    f"  Pay: {job['salary']}\n"
+                    f"  Link: {job['link']}\n"
+                    f"  Details: {job.get('description', 'Not specified')}\n"
+                )
         elif intent == "search":
              jobs_context = f"NO MATCHES FOUND. The user searched for: {analysis}. I checked the database but found nothing."
 
@@ -518,16 +532,14 @@ async def chat_query(request: ChatMessage):
         User Query: "{request.message}"
         Detected Language: "{user_lang}"
 
-        Task: Provide a brief, conversational response in the SAME LANGUAGE as the user's query.
+        Task: Provide a helpful response in the SAME LANGUAGE as the user's query.
         
         CRITICAL RULES:
-        - DO NOT create markdown tables or lists of jobs
-        - DO NOT repeat job details (the UI will show job cards automatically)
-        - If jobs were found, say something like "I found X jobs for you!" or "Here are the available positions"
-        - If NO EXACT MATCHES were found but recent jobs are shown, explain that you couldn't find exact matches but present these recent openings as alternatives
-        - If this is a GREETING, respond warmly and ask how you can help
-        - If NO jobs were found, apologize briefly and suggest trying different keywords or locations
-        - Keep your response SHORT (1-2 sentences maximum)
+        - If jobs were found in the database, you MUST list them and describe their details (such as requirements, salary, company/contact details) clearly to the user.
+        - Format the jobs in a clear, readable list or markdown format.
+        - If NO EXACT MATCHES were found but recent jobs are shown, explain that you couldn't find exact matches but present these recent openings as alternatives.
+        - If this is a GREETING, respond warmly and ask how you can help.
+        - If NO jobs were found, apologize briefly and suggest trying different keywords or locations.
         - YOU MUST RESPOND IN THE DETECTED LANGUAGE ({user_lang}). If 'ar', respond in Arabic. If 'he', respond in Hebrew. If 'en', respond in English.
         """
         
