@@ -692,6 +692,20 @@ Can you tell me more about what this job requires and how I should prepare for i
                                     </div>
                                 )}
 
+                                {(selectedJob.email || selectedJob.phone || selectedJob.contact) && (
+                                    <div className="flex items-start gap-4 p-4 bg-blue-50/80 dark:bg-blue-900/20 backdrop-blur-sm rounded-xl border border-blue-200/50 dark:border-blue-800/50 shadow-sm hover:shadow-md transition-shadow">
+                                        <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-blue-100 to-blue-200 dark:from-blue-800 dark:to-blue-900 flex items-center justify-center text-blue-600 dark:text-blue-400 shadow-inner border border-blue-300/50 dark:border-blue-700">
+                                            <FaUser size={20} />
+                                        </div>
+                                        <div className="flex-1">
+                                            <div className="text-xs text-blue-600 dark:text-blue-500 uppercase font-bold mb-1">Contact Information</div>
+                                            {selectedJob.email && <div className="text-sm font-bold text-blue-700 dark:text-blue-400 mb-1">Email: {selectedJob.email}</div>}
+                                            {selectedJob.phone && <div className="text-sm font-bold text-blue-700 dark:text-blue-400 mb-1">Phone: {selectedJob.phone}</div>}
+                                            {selectedJob.contact && <div className="text-sm font-bold text-blue-700 dark:text-blue-400 mb-1">Contact: {selectedJob.contact}</div>}
+                                        </div>
+                                    </div>
+                                )}
+
                                 {selectedJob.description && selectedJob.description !== 'Not specified' && (
                                     <div className="flex flex-col gap-2 p-5 bg-white/60 dark:bg-gray-800/60 backdrop-blur-sm rounded-xl border border-white/50 dark:border-gray-700 shadow-sm hover:shadow-md transition-shadow">
                                         <div className="text-xs text-gray-500 dark:text-gray-400 uppercase font-bold tracking-wider">Job Details & Requirements</div>
