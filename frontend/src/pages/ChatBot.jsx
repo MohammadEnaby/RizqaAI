@@ -699,9 +699,9 @@ Can you tell me more about what this job requires and how I should prepare for i
                                         </div>
                                         <div className="flex-1">
                                             <div className="text-xs text-blue-600 dark:text-blue-500 uppercase font-bold mb-1">Contact Information</div>
-                                            {selectedJob.email && <div className="text-sm font-bold text-blue-700 dark:text-blue-400 mb-1">Email: {selectedJob.email}</div>}
-                                            {selectedJob.phone && <div className="text-sm font-bold text-blue-700 dark:text-blue-400 mb-1">Phone: {selectedJob.phone}</div>}
-                                            {selectedJob.contact_info && <div className="text-sm font-bold text-blue-700 dark:text-blue-400 mb-1">Contact: {selectedJob.contact_info}</div>}
+                                            {selectedJob.email && <div className="text-sm font-bold text-blue-700 dark:text-blue-400 mb-1 break-all">Email: {selectedJob.email}</div>}
+                                            {selectedJob.phone && <div className="text-sm font-bold text-blue-700 dark:text-blue-400 mb-1 break-all">Phone: {selectedJob.phone}</div>}
+                                            {selectedJob.contact_info && <div className="text-sm font-bold text-blue-700 dark:text-blue-400 mb-1 break-all">Contact: {selectedJob.contact_info}</div>}
                                         </div>
                                     </div>
                                 )}
