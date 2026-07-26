@@ -495,11 +495,7 @@ Can you tell me more about what this job requires and how I should prepare for i
                                                     onClick={() => setSelectedJob(job)}
                                                     className="backdrop-blur-md rounded-xl p-4 shadow-md border hover:shadow-lg transition-all cursor-pointer group/job relative overflow-hidden" style={{ background: 'rgba(15,52,67,0.8)', borderColor: 'rgba(52,232,158,0.2)' }}
                                                 >
-                                                    <div className="absolute top-0 right-0 p-3">
-                                                        <div className="text-[10px] font-bold px-2 py-1 rounded-full shadow-sm" style={{ background: 'rgba(52,232,158,0.15)', color: '#34e89e', border: '1px solid rgba(52,232,158,0.3)' }}>
-                                                            {(90 + (idx * 2))}% Match
-                                                        </div>
-                                                    </div>
+
                                                     <div className="flex items-start justify-between gap-4">
                                                         <div className="flex-1 min-w-0 pr-16">
                                                             <h4 className="font-bold text-gray-900 dark:text-white mb-2 group-hover/job:text-teal-600 dark:group-hover/job:text-teal-400 transition-colors line-clamp-1">
