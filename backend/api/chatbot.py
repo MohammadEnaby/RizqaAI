@@ -51,6 +51,9 @@ class JobResult(BaseModel):
     salary: Optional[str] = None
     link: Optional[str] = None
     description: Optional[str] = "Not specified"
+    email: Optional[str] = None
+    phone: Optional[str] = None
+    contact_info: Optional[str] = None
 
 class ChatResponse(BaseModel):
     response: str
@@ -320,7 +323,10 @@ def search_jobs_in_db(filters: dict, exclude_ids: set = None) -> List[dict]:
             "location": display_location,
             "salary": display_salary,
             "link": contact_link,
-            "description": job_details
+            "description": job_details,
+            "email": data.get("email"),
+            "phone": data.get("phone"),
+            "contact_info": data.get("contact_info")
         }
         
         all_processed_jobs.append(job_entry)
