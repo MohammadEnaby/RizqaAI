@@ -1,4 +1,4 @@
-﻿import os
+import os
 import sys
 import subprocess
 import asyncio
@@ -27,9 +27,6 @@ app = FastAPI()
 
 # Include chatbot router
 app.include_router(chatbot_router, prefix="/api/chatbot", tags=["chatbot"])
-
-from api.siri import router as siri_router
-app.include_router(siri_router, prefix="/api", tags=["siri"])
 
 # Import scheduler
 from scripts.autoFill import scheduler_loop

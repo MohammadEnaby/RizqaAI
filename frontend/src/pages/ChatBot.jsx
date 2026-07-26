@@ -5,7 +5,7 @@ import { FaLeaf, FaBrain, FaBuilding, FaMapMarkerAlt, FaMoneyBillWave, FaPaperPl
 import { FiPlus, FiMessageSquare, FiTrash2, FiMenu, FiLogOut, FiSettings, FiX, FiMoreVertical, FiSearch, FiArrowUpRight, FiBookmark, FiShare2, FiHelpCircle, FiCheckCircle, FiCheck } from 'react-icons/fi';
 import confetti from 'canvas-confetti';
 import { db } from '../firebase';
-import { doc, getDoc, updateDoc, arrayUnion } from 'firebase/firestore';
+import { doc, getDoc, updateDoc, arrayUnion, arrayRemove } from 'firebase/firestore';
 
 export default function ChatBot() {
     const { userProfile, currentUser, logout } = useAuth();
@@ -24,6 +24,7 @@ export default function ChatBot() {
     const [appliedJobs, setAppliedJobs] = useState([]); // Track applied jobs
     const [isAppliedModalOpen, setIsAppliedModalOpen] = useState(false);
     const [shareSuccess, setShareSuccess] = useState(false);
+    const [shownJobIds, setShownJobIds] = useState([]); // Track shown job IDs for "show more" pagination
     const messagesEndRef = useRef(null);
 
     const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:8000';
@@ -113,6 +114,7 @@ export default function ChatBot() {
     const createNewSession = () => {
         setCurrentSessionId(null);
         setMessages([initialMessage]);
+        setShownJobIds([]); // Reset pagination on new conversation
         setIsSidebarOpen(false);
     };
 
@@ -166,7 +168,8 @@ export default function ChatBot() {
             const payload = {
                 message: userText,
                 userId: currentUser.uid,
-                sessionId: currentSessionId
+                sessionId: currentSessionId,
+                shownJobIds: shownJobIds
             };
 
             // Call backend API here
@@ -193,6 +196,12 @@ export default function ChatBot() {
                 timestamp: new Date(),
                 jobs: data.jobs || []
             };
+
+            // Track newly shown job IDs for "show more" pagination
+            if (data.jobs && data.jobs.length > 0) {
+                const newIds = data.jobs.map(j => j.id).filter(Boolean);
+                setShownJobIds(prev => [...new Set([...prev, ...newIds])]);
+            }
 
             setMessages(prev => [...prev, botMessage]);
         } catch (error) {
@@ -247,6 +256,28 @@ export default function ChatBot() {
         // Open the job link in a new tab
         if (job.link) {
             window.open(job.link, '_blank', 'noopener,noreferrer');
+        }
+    };
+
+    const handleRemoveApplied = async (e, job) => {
+        e.stopPropagation(); // Don't open the job modal
+        const jobKey = job.link || job.title;
+
+        // Remove from local state immediately
+        const updatedList = appliedJobs.filter(j => (j.link || j.title) !== jobKey);
+        setAppliedJobs(updatedList);
+
+        // Remove from Firestore
+        if (currentUser?.uid && db) {
+            try {
+                const userDocRef = doc(db, 'users', currentUser.uid);
+                await updateDoc(userDocRef, {
+                    appliedJobsList: arrayRemove(job),
+                    appliedJobs: updatedList.length
+                });
+            } catch (error) {
+                console.error("Error removing applied job from Firestore:", error);
+            }
         }
     };
 
@@ -785,8 +816,18 @@ Can you tell me more about what this job requires and how I should prepare for i
                                                     </div>
                                                 </div>
                                             </div>
-                                            <div className="shrink-0 flex items-center justify-center p-2 rounded-lg bg-teal-50/80 dark:bg-teal-900/30 text-teal-400">
-                                                <FiArrowUpRight size={18} />
+                                            <div className="shrink-0 flex items-center gap-2">
+                                                {/* Remove from applied list button */}
+                                                <button
+                                                    onClick={(e) => handleRemoveApplied(e, job)}
+                                                    title="Remove from applied jobs"
+                                                    className="p-1.5 rounded-lg text-red-400 hover:bg-red-500/20 hover:text-red-300 transition-all"
+                                                >
+                                                    <FiTrash2 size={15} />
+                                                </button>
+                                                <div className="flex items-center justify-center p-2 rounded-lg bg-teal-50/80 dark:bg-teal-900/30 text-teal-400">
+                                                    <FiArrowUpRight size={18} />
+                                                </div>
                                             </div>
                                         </div>
                                     </div>
